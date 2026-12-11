@@ -2,7 +2,7 @@
  * Service Worker leve para habilitar instalação nativa do App PWA (Android/iOS)
  * e manter a casca do Leitor Contínuo disponível mesmo com oscilações de Wi-Fi.
  */
-const CACHE_NAME = 'ceti-carteirinha-pwa-v1';
+const CACHE_NAME = 'ceti-carteirinha-pwa-v2';
 const SHELL_ASSETS = [
   './',
   './index.html',

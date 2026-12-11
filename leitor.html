@@ -187,6 +187,16 @@
 
       <div class="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-slate-300">
         <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+          <input id="chk-confirmar-foto" type="checkbox" checked onchange="LeitorApp.salvarPreferencias()" class="rounded text-[#009A74]">
+          <span class="font-semibold text-emerald-300">👁️ Confirmar foto antes de registrar</span>
+        </label>
+        <span class="px-2.5 py-0.5 rounded-full bg-[#009A74]/20 border border-[#009A74]/40 text-emerald-300 font-mono-code font-bold">
+          Hoje: <span id="contador-evento-hoje">0</span>
+        </span>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+        <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
           <input id="chk-anti-dup" type="checkbox" checked onchange="LeitorApp.salvarPreferencias()" class="rounded text-[#009A74]">
           <span>Bloquear duplicado hoje</span>
         </label>
@@ -194,9 +204,6 @@
           <input id="chk-som" type="checkbox" checked onchange="LeitorApp.salvarPreferencias()" class="rounded text-[#009A74]">
           <span>Som (Bip)</span>
         </label>
-        <span class="px-2.5 py-0.5 rounded-full bg-[#009A74]/20 border border-[#009A74]/40 text-emerald-300 font-mono-code font-bold">
-          Hoje: <span id="contador-evento-hoje">0</span>
-        </span>
       </div>
     </div>
 
@@ -291,6 +298,8 @@
         facingMode: 'environment',
         ultimoTokenLido: '',
         ultimoTimestampLeitura: 0,
+        overlayAberto: false,
+        pendenteConfirmacao: null,
         overlayTimer: null,
         deferredPrompt: null,
         audioCtx: null
@@ -349,6 +358,9 @@
             beep(880, 0, 0.11, 'sine');
             beep(1320, 0.11, 0.15, 'sine');
             if (navigator.vibrate) navigator.vibrate(60);
+          } else if (tipo === 'leitura') {
+            beep(740, 0, 0.09, 'sine');
+            if (navigator.vibrate) navigator.vibrate(35);
           } else if (tipo === 'duplicado') {
             beep(520, 0, 0.12, 'triangle');
             beep(520, 0.16, 0.12, 'triangle');
@@ -368,6 +380,7 @@
             document.getElementById('input-local').value = p.local;
             document.getElementById('input-local-login').value = p.local;
           }
+          if (typeof p.confirmarFoto === 'boolean') document.getElementById('chk-confirmar-foto').checked = p.confirmarFoto;
           if (typeof p.antiDup === 'boolean') document.getElementById('chk-anti-dup').checked = p.antiDup;
           if (typeof p.som === 'boolean') document.getElementById('chk-som').checked = p.som;
         } catch (e) {}
@@ -377,6 +390,7 @@
         try {
           localStorage.setItem(KEY_PREFS, JSON.stringify({
             local: document.getElementById('input-local').value.trim(),
+            confirmarFoto: document.getElementById('chk-confirmar-foto').checked,
             antiDup: document.getElementById('chk-anti-dup').checked,
             som: document.getElementById('chk-som').checked
           }));
@@ -639,6 +653,9 @@
       }
 
       function onQrLido(textoDecodificado) {
+        // Não dispara nova leitura enquanto a tela de conferência da foto estiver aberta!
+        if (state.overlayAberto) return;
+
         const token = extrairToken(textoDecodificado);
         const agoraMs = Date.now();
         // Cooldown de 2,5s no mesmo QR para evitar múltiplos disparos seguidos
@@ -651,11 +668,77 @@
         const est = state.mapaToken[token];
         if (!est) {
           tocarSom('erro');
-          exibirOverlay('erro', 'QR CODE NÃO ENCONTRADO', 'Este código não pertence a nenhuma carteirinha ativa na base sincronizada.', null, 2400);
+          exibirOverlay('erro', 'QR CODE NÃO ENCONTRADO', 'Este código não pertence a nenhuma carteirinha ativa na base sincronizada.', null, 0, { exigirBotaoFechar: true });
           return;
         }
 
-        processarEstudante(est, false, '');
+        const exigirConfirmacao = document.getElementById('chk-confirmar-foto').checked;
+        if (exigirConfirmacao) {
+          abrirConferenciaVisual(est, '');
+        } else {
+          processarEstudante(est, false, '');
+        }
+      }
+
+      function abrirConferenciaVisual(est, observacaoPadrao) {
+        const tipoEvento = document.getElementById('sel-evento').value;
+        const bloquearDup = document.getElementById('chk-anti-dup').checked;
+
+        if (est.situacao !== 'ATIVA') {
+          tocarSom('erro');
+          exibirOverlay(
+            'erro',
+            'CARTEIRINHA ' + est.situacao,
+            'Passagem bloqueada. Procure a secretaria escolar.',
+            est,
+            0,
+            { exigirBotaoFechar: true }
+          );
+          return;
+        }
+
+        const chaveHoje = tipoEvento + '|' + est.id;
+        const horaAnterior = state.registrosHojeMap[chaveHoje];
+
+        if (bloquearDup && horaAnterior) {
+          tocarSom('duplicado');
+          exibirOverlay(
+            'duplicado',
+            'JÁ REGISTRADO HOJE (' + tipoEvento + ')',
+            'Passagem anterior registrada às ' + horaAnterior + '. Confira a foto abaixo.',
+            est,
+            0,
+            { permitirForcar: true, observacao: observacaoPadrao }
+          );
+          return;
+        }
+
+        tocarSom('leitura');
+        state.pendenteConfirmacao = { est: est, observacao: observacaoPadrao || '' };
+        exibirOverlay(
+          'conferencia',
+          'CONFERIR ESTUDANTE • ' + tipoEvento,
+          'Verifique se a foto corresponde ao(à) estudante presente',
+          est,
+          0,
+          { modoConfirmacao: true, tipoEvento: tipoEvento }
+        );
+      }
+
+      function confirmarPassagemPendente() {
+        if (!state.pendenteConfirmacao) return;
+        const p = state.pendenteConfirmacao;
+        const obsInput = document.getElementById('ov-obs-rapida');
+        const obsFinal = (obsInput ? obsInput.value.trim() : '') || p.observacao || '';
+        state.pendenteConfirmacao = null;
+        fecharOverlay();
+        processarEstudante(p.est, false, obsFinal, true);
+      }
+
+      function recusarPassagemPendente() {
+        state.pendenteConfirmacao = null;
+        tocarSom('erro');
+        fecharOverlay();
       }
 
       function agoraPartes() {
@@ -667,7 +750,7 @@
         };
       }
 
-      function processarEstudante(est, forcarDuplicado, observacao) {
+      function processarEstudante(est, forcarDuplicado, observacao, jaConferido) {
         const tipoEvento = document.getElementById('sel-evento').value;
         const bloquearDup = document.getElementById('chk-anti-dup').checked;
 
@@ -678,7 +761,8 @@
             'CARTEIRINHA ' + est.situacao,
             'Passagem bloqueada. Procure a secretaria escolar.',
             est,
-            3200
+            0,
+            { exigirBotaoFechar: true }
           );
           return;
         }
@@ -693,7 +777,7 @@
             'JÁ REGISTRADO HOJE (' + tipoEvento + ')',
             'Passagem anterior registrada às ' + horaAnterior + '.',
             est,
-            4500,
+            0,
             { permitirForcar: true, observacao: observacao }
           );
           return;
@@ -726,21 +810,33 @@
         renderizarRecentes();
         tocarSom('ok');
 
-        exibirOverlay('ok', 'LIBERADO • ' + tipoEvento, 'Registrado às ' + t.hora, est, 2100);
+        // Se já foi confirmado manualmente na tela de conferência, mostra confirmação rápida (1,2s);
+        // no modo automático (sem confirmação prévia), mantém a foto visível por 10s (ou fecha no toque).
+        const tempoExibicao = jaConferido ? 1200 : 10000;
+        exibirOverlay(
+          'ok',
+          'REGISTRADO • ' + tipoEvento,
+          'Confirmado às ' + t.hora,
+          est,
+          tempoExibicao,
+          { exibirBotaoProximo: !jaConferido }
+        );
 
         // Dispara envio em segundo plano sem travar a fila
-        if (state.filaPendente.length >= 5) {
+        if (state.filaPendente.length >= 3) {
           enviarFilaPendente();
         }
       }
 
-      /* ---------------- OVERLAY VISUAL + FOTO SOB DEMANDA ---------------- */
+      /* ---------------- OVERLAY VISUAL + FOTO 3x4 EM DESTAQUE ---------------- */
       function exibirOverlay(nivel, titulo, subtitulo, est, duracaoMs, opcoes) {
         const overlay = document.getElementById('overlay-feedback');
         const card = document.getElementById('overlay-card');
         if (state.overlayTimer) clearTimeout(state.overlayTimer);
+        state.overlayAberto = true;
 
         const temas = {
+          conferencia: { bg: 'bg-[#1A235A]', icone: '👁️' },
           ok: { bg: 'bg-emerald-600', icone: '✅' },
           duplicado: { bg: 'bg-amber-500', icone: '⚠️' },
           erro: { bg: 'bg-rose-600', icone: '⛔' }
@@ -754,43 +850,77 @@
         const fotoSlotId = 'ov-foto-' + Date.now();
         const fotoJaEmCache = est && state.cacheFotos[est.token];
 
+        const fotoConteudo = fotoJaEmCache
+          ? '<img src="' + fotoJaEmCache + '" class="w-full h-full object-cover object-top">'
+          : (est && est.temFoto
+            ? '<div class="flex flex-col items-center justify-center text-[#1A235A] gap-1"><span class="font-display text-2xl font-extrabold">' + esc(iniciais) + '</span><span class="text-[9px] font-semibold uppercase tracking-wide text-slate-500">Carregando foto...</span></div>'
+            : '<div class="flex flex-col items-center justify-center text-slate-400 gap-1"><span class="font-display text-2xl font-extrabold">' + esc(iniciais) + '</span><span class="text-[9px] font-bold uppercase">Sem Foto 3×4</span></div>');
+
         const blocoEstudante = est
-          ? '<div class="bg-white text-slate-900 p-5 flex items-center gap-4">' +
-              '<div id="' + fotoSlotId + '" class="w-20 h-24 rounded-xl overflow-hidden bg-slate-200 border-2 border-[#1A235A]/20 flex items-center justify-center shrink-0 font-display text-xl font-extrabold text-[#1A235A]">' +
-                (fotoJaEmCache ? '<img src="' + fotoJaEmCache + '" class="w-full h-full object-cover object-top">' : esc(iniciais)) +
+          ? '<div class="bg-white text-slate-900 p-5 flex flex-col items-center text-center gap-3">' +
+              '<div id="' + fotoSlotId + '" class="w-[138px] h-[184px] rounded-2xl overflow-hidden bg-slate-100 border-2 border-[#1A235A]/25 shadow-md flex items-center justify-center shrink-0">' +
+                fotoConteudo +
               '</div>' +
-              '<div class="min-w-0 flex-1">' +
-                '<p class="font-display text-base font-extrabold leading-tight text-slate-900">' + esc(est.nomeCompleto) + '</p>' +
-                '<p class="text-xs font-semibold text-slate-600 mt-1">' + esc(est.serieAno) + (est.turma ? ' • <span class="text-[#1A235A] font-extrabold">Turma ' + esc(est.turma) + '</span>' : '') + '</p>' +
-                '<p class="font-mono-code text-[11px] text-slate-500 mt-1">MAT. ' + esc(est.matricula) + ' • ' + esc(est.turno) + '</p>' +
+              '<div class="w-full">' +
+                '<p class="font-display text-lg font-extrabold leading-tight text-slate-900">' + esc(est.nomeCompleto) + '</p>' +
+                '<p class="text-xs font-semibold text-slate-600 mt-1">' + esc(est.serieAno) + (est.turma ? ' • <span class="px-2 py-0.5 rounded-md bg-sky-100 text-[#1A235A] font-extrabold">Turma ' + esc(est.turma) + '</span>' : '') + '</p>' +
+                '<p class="font-mono-code text-xs text-slate-500 mt-1">MAT. ' + esc(est.matricula) + ' • ' + esc(est.turno) + '</p>' +
               '</div>' +
             '</div>'
           : '';
 
-        const btnForcar = (opcoes && opcoes.permitirForcar && est)
-          ? '<div class="bg-white px-5 pb-4 pt-1 flex gap-2">' +
-              '<button type="button" onclick="LeitorApp.forcarRegistroId(\'' + esc(est.id) + '\')" class="flex-1 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold">Registrar mesmo assim</button>' +
-              '<button type="button" onclick="LeitorApp.fecharOverlay()" class="px-4 py-2.5 rounded-xl bg-slate-200 text-slate-700 text-xs font-bold">Cancelar</button>' +
-            '</div>'
-          : '';
+        let blocoBotoes = '';
+        if (opcoes && opcoes.modoConfirmacao && est) {
+          blocoBotoes =
+            '<div class="bg-slate-50 border-t border-slate-200 px-5 py-4 space-y-3">' +
+              '<input id="ov-obs-rapida" type="text" placeholder="Observação rápida opcional (ex.: atraso justificado)..." ' +
+                'class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-slate-900 text-xs outline-none focus:border-[#1A235A]">' +
+              '<div class="grid grid-cols-1 gap-2">' +
+                '<button type="button" onclick="LeitorApp.confirmarPassagemPendente()" ' +
+                  'class="w-full py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-extrabold shadow transition">' +
+                  '✅ CONFIRMAR REGISTRO (' + esc(opcoes.tipoEvento) + ')' +
+                '</button>' +
+                '<button type="button" onclick="LeitorApp.recusarPassagemPendente()" ' +
+                  'class="w-full py-2.5 rounded-xl bg-rose-100 hover:bg-rose-200 text-rose-800 text-xs font-bold transition">' +
+                  '❌ Recusar / Não é este estudante' +
+                '</button>' +
+              '</div>' +
+            '</div>';
+        } else if (opcoes && opcoes.permitirForcar && est) {
+          blocoBotoes =
+            '<div class="bg-slate-50 border-t border-slate-200 px-5 py-4 flex gap-2">' +
+              '<button type="button" onclick="LeitorApp.forcarRegistroId(\'' + esc(est.id) + '\')" class="flex-1 py-3 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold">Registrar mesmo assim</button>' +
+              '<button type="button" onclick="LeitorApp.fecharOverlay()" class="px-4 py-3 rounded-xl bg-slate-200 text-slate-700 text-xs font-bold">Cancelar</button>' +
+            '</div>';
+        } else if (opcoes && (opcoes.exibirBotaoProximo || opcoes.exigirBotaoFechar)) {
+          blocoBotoes =
+            '<div class="bg-slate-50 border-t border-slate-200 px-5 py-3.5">' +
+              '<button type="button" onclick="LeitorApp.fecharOverlay()" ' +
+                'class="w-full py-3 rounded-xl bg-[#1A235A] hover:bg-[#141c47] text-white text-xs font-extrabold shadow">' +
+                (opcoes.exibirBotaoProximo ? 'Próximo Estudante →' : 'Fechar e Voltar à Câmera') +
+              '</button>' +
+            '</div>';
+        }
 
         card.innerHTML =
-          '<div class="' + tm.bg + ' text-white p-5 text-center">' +
-            '<div class="text-3xl mb-1">' + tm.icone + '</div>' +
-            '<h2 class="font-display text-xl font-extrabold tracking-tight">' + esc(titulo) + '</h2>' +
+          '<div class="' + tm.bg + ' text-white px-5 py-4 text-center">' +
+            '<div class="text-2xl mb-0.5">' + tm.icone + '</div>' +
+            '<h2 class="font-display text-lg font-extrabold tracking-tight">' + esc(titulo) + '</h2>' +
             '<p class="text-xs text-white/90 mt-0.5">' + esc(subtitulo) + '</p>' +
           '</div>' +
           blocoEstudante +
-          btnForcar;
+          blocoBotoes;
 
         overlay.classList.remove('hidden');
 
-        // Carrega foto 3x4 sob demanda sem travar o bip!
+        // Carrega foto 3x4 sob demanda imediatamente para conferência visual!
         if (est && est.temFoto && !fotoJaEmCache) {
           carregarFotoSobDemanda(est.token, fotoSlotId);
         }
 
-        state.overlayTimer = setTimeout(fecharOverlay, duracaoMs || 2200);
+        if (duracaoMs && duracaoMs > 0) {
+          state.overlayTimer = setTimeout(fecharOverlay, duracaoMs);
+        }
       }
 
       async function carregarFotoSobDemanda(token, slotId) {
@@ -810,11 +940,15 @@
 
       function forcarRegistroId(estId) {
         const est = state.mapaId[estId];
-        if (est) processarEstudante(est, true, 'Passagem duplicada autorizada');
+        fecharOverlay();
+        if (est) processarEstudante(est, true, 'Passagem duplicada autorizada', true);
       }
 
       function fecharOverlay() {
         if (state.overlayTimer) clearTimeout(state.overlayTimer);
+        state.overlayAberto = false;
+        state.pendenteConfirmacao = null;
+        state.ultimoTimestampLeitura = Date.now();
         document.getElementById('overlay-feedback').classList.add('hidden');
       }
 
@@ -889,7 +1023,10 @@
       function selecionarManual(estId) {
         const est = state.mapaId[estId];
         fecharBuscaManual();
-        if (est) processarEstudante(est, false, 'Registro manual sem carteirinha');
+        if (!est) return;
+        const exigirConfirmacao = document.getElementById('chk-confirmar-foto').checked;
+        if (exigirConfirmacao) abrirConferenciaVisual(est, 'Registro manual sem carteirinha');
+        else processarEstudante(est, false, 'Registro manual sem carteirinha');
       }
 
       /* ---------------- INICIALIZAÇÃO ---------------- */
@@ -918,6 +1055,8 @@
         alternarCameraLigada: alternarCameraLigada,
         virarCamera: virarCamera,
         fecharOverlay: fecharOverlay,
+        confirmarPassagemPendente: confirmarPassagemPendente,
+        recusarPassagemPendente: recusarPassagemPendente,
         forcarRegistroId: forcarRegistroId,
         abrirBuscaManual: abrirBuscaManual,
         fecharBuscaManual: fecharBuscaManual,
