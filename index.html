@@ -93,7 +93,7 @@
     </div>
 
     <!-- Ações de revalidação e consulta manual -->
-    <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-3">
+    <div id="val-acoes-box" class="hidden bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-3">
       <div class="flex items-center justify-between gap-2">
         <div class="text-[11px] text-slate-500">
           <span class="block font-semibold text-slate-700">Consulta em tempo real</span>
@@ -118,6 +118,13 @@
           </button>
         </form>
       </details>
+
+      <div id="box-limpar-pin" class="hidden pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
+        <span class="text-emerald-700 font-semibold">🔓 PIN da equipe ativo neste aparelho</span>
+        <button type="button" onclick="ValidacaoExterna.limparPinSalvo()" class="text-rose-600 font-semibold hover:underline">
+          Bloquear / Sair
+        </button>
+      </div>
     </div>
 
     <footer class="text-center text-[11px] text-slate-500 pb-4 space-y-1">
@@ -127,18 +134,14 @@
   </main>
 
   <script>
-    /**
-     * ========================================================================
-     * CONFIGURAÇÃO ÚNICA OBRIGATÓRIA:
-     * Substitua o texto abaixo pela sua URL de produção (/exec) do Apps Script!
-     * Exemplo: 'https://script.google.com/macros/s/AKfycb.../exec'
-     * ========================================================================
-     */
     const API_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbz1fRcliZqUsFiV-aNZI_oXGKOOjAEG3E2hjzxf58-7g7r--x0LpAQsjMmtE0kLaU0Ggw/exec';
 
     const ValidacaoExterna = (function () {
+      const PIN_STORAGE_KEY = 'CETI_VALIDACAO_PIN_EQUIPE';
       const params = new URLSearchParams(window.location.search);
       let tokenAtual = (params.get('v') || params.get('token') || '').trim();
+      let pinAtual = '';
+      try { pinAtual = localStorage.getItem(PIN_STORAGE_KEY) || ''; } catch (e) {}
 
       function esc(str) {
         return String(str === null || str === undefined ? '' : str)
@@ -156,67 +159,8 @@
         return m[3] + '/' + m[2] + '/' + m[1] + ' às ' + m[4];
       }
 
-      function configStatus(situacao) {
-        const mapa = {
-          VALIDA: {
-            titulo: 'CARTEIRINHA VÁLIDA',
-            subtitulo: 'Documento autêntico e ativo no sistema escolar',
-            bgCard: 'bg-emerald-600',
-            icone:
-              '<svg class="w-9 h-9 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">' +
-                '<path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />' +
-              '</svg>',
-            pulsar: true
-          },
-          VENCIDA: {
-            titulo: 'CARTEIRINHA VENCIDA',
-            subtitulo: 'O prazo de validade deste documento expirou',
-            bgCard: 'bg-amber-600',
-            icone:
-              '<svg class="w-9 h-9 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.3">' +
-                '<path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />' +
-              '</svg>',
-            pulsar: false
-          },
-          SUSPENSA: {
-            titulo: 'CARTEIRINHA SUSPENSA',
-            subtitulo: 'Documento temporariamente suspenso pela secretaria',
-            bgCard: 'bg-orange-600',
-            icone:
-              '<svg class="w-9 h-9 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.3">' +
-                '<path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />' +
-              '</svg>',
-            pulsar: false
-          },
-          CANCELADA: {
-            titulo: 'CARTEIRINHA CANCELADA',
-            subtitulo: 'Esta via foi invalidada ou substituída por 2ª via',
-            bgCard: 'bg-rose-600',
-            icone:
-              '<svg class="w-9 h-9 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5">' +
-                '<path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />' +
-              '</svg>',
-            pulsar: false
-          },
-          NAO_ENCONTRADA: {
-            titulo: 'DOCUMENTO NÃO ENCONTRADO',
-            subtitulo: 'Este QR Code não corresponde a nenhuma carteirinha registrada',
-            bgCard: 'bg-slate-700',
-            icone:
-              '<svg class="w-9 h-9 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.3">' +
-                '<path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />' +
-              '</svg>',
-            pulsar: false
-          }
-        };
-        return mapa[situacao] || mapa.NAO_ENCONTRADA;
-      }
-
-      function renderizar(dados) {
-        const res = dados || {};
-        const inst = res.instituicao || {};
-        const st = configStatus(res.situacao);
-
+      function aplicarHeader(res) {
+        const inst = (res && res.instituicao) || {};
         if (inst.corPrimaria) {
           document.getElementById('val-header').style.backgroundColor = inst.corPrimaria;
         }
@@ -232,8 +176,117 @@
             [inst.sigla || inst.nome, inst.cidadeUF].filter(Boolean).join(' • ');
         }
         document.getElementById('val-timestamp').textContent =
-          'Verificado em ' + formatarTimestampBR(res.verificadoEm);
+          'Verificado em ' + formatarTimestampBR(res && res.verificadoEm);
+      }
 
+      function renderizarTelaPin(res) {
+        aplicarHeader(res);
+        document.getElementById('val-acoes-box').classList.add('hidden');
+
+        const erroHtml = res.pinIncorreto
+          ? '<div class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold">' + esc(res.mensagem) + '</div>'
+          : '';
+
+        document.getElementById('val-resultado').innerHTML =
+          '<div class="bg-white rounded-2xl border border-slate-200 shadow-lg overflow-hidden">' +
+            '<div class="bg-[#1A235A]/5 border-b border-slate-200 p-5 text-center">' +
+              '<div class="w-14 h-14 mx-auto rounded-2xl bg-[#1A235A] text-white flex items-center justify-center shadow mb-3">' +
+                '<svg class="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">' +
+                  '<path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />' +
+                '</svg>' +
+              '</div>' +
+              '<h2 class="font-display text-base sm:text-lg font-extrabold text-[#1A235A]">Acesso Restrito à Equipe Escolar</h2>' +
+              '<p class="text-xs text-slate-600 mt-1">Informe o PIN da portaria/coordenação para consultar os dados desta carteirinha.</p>' +
+            '</div>' +
+            '<form id="form-pin-equipe" class="p-5 space-y-4">' +
+              erroHtml +
+              '<div>' +
+                '<label for="input-pin-equipe" class="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1.5 text-center">PIN da Equipe Escolar</label>' +
+                '<input id="input-pin-equipe" type="password" inputmode="numeric" autocomplete="off" required ' +
+                  'placeholder="••••" class="w-full px-4 py-3 rounded-xl border-2 border-slate-300 focus:border-[#1A235A] text-center font-mono-code text-xl font-bold tracking-[0.35em] outline-none">' +
+              '</div>' +
+              '<label class="flex items-center justify-center gap-2 text-xs text-slate-600 cursor-pointer select-none">' +
+                '<input id="check-lembrar-pin" type="checkbox" checked class="rounded text-[#1A235A]">' +
+                '<span>Lembrar PIN neste celular (não pedir novamente)</span>' +
+              '</label>' +
+              '<button id="btn-desbloquear-pin" type="submit" ' +
+                'class="w-full py-3 rounded-xl bg-[#009A74] hover:bg-[#007a5c] text-white font-bold text-sm shadow transition flex items-center justify-center gap-2">' +
+                '<span>Desbloquear Validação</span>' +
+              '</button>' +
+            '</form>' +
+          '</div>';
+
+        document.getElementById('form-pin-equipe').addEventListener('submit', function (e) {
+          e.preventDefault();
+          const pin = document.getElementById('input-pin-equipe').value.trim();
+          const lembrar = document.getElementById('check-lembrar-pin').checked;
+          if (!pin) return;
+          pinAtual = pin;
+          try {
+            if (lembrar) localStorage.setItem(PIN_STORAGE_KEY, pin);
+            else localStorage.removeItem(PIN_STORAGE_KEY);
+          } catch (err) {}
+          consultar(tokenAtual, 'QR_PUBLICO', 'btn-desbloquear-pin', 'Desbloquear Validação');
+        });
+      }
+
+      function configStatus(situacao) {
+        const mapa = {
+          VALIDA: {
+            titulo: 'CARTEIRINHA VÁLIDA',
+            subtitulo: 'Documento autêntico e ativo no sistema escolar',
+            bgCard: 'bg-emerald-600',
+            icone: '<svg class="w-9 h-9 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" /></svg>',
+            pulsar: true
+          },
+          VENCIDA: {
+            titulo: 'CARTEIRINHA VENCIDA',
+            subtitulo: 'O prazo de validade deste documento expirou',
+            bgCard: 'bg-amber-600',
+            icone: '<svg class="w-9 h-9 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.3"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>',
+            pulsar: false
+          },
+          SUSPENSA: {
+            titulo: 'CARTEIRINHA SUSPENSA',
+            subtitulo: 'Documento temporariamente suspenso pela secretaria',
+            bgCard: 'bg-orange-600',
+            icone: '<svg class="w-9 h-9 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.3"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" /></svg>',
+            pulsar: false
+          },
+          CANCELADA: {
+            titulo: 'CARTEIRINHA CANCELADA',
+            subtitulo: 'Esta via foi invalidada ou substituída por 2ª via',
+            bgCard: 'bg-rose-600',
+            icone: '<svg class="w-9 h-9 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>',
+            pulsar: false
+          },
+          NAO_ENCONTRADA: {
+            titulo: 'DOCUMENTO NÃO ENCONTRADO',
+            subtitulo: 'Este QR Code não corresponde a nenhuma carteirinha registrada',
+            bgCard: 'bg-slate-700',
+            icone: '<svg class="w-9 h-9 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.3"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>',
+            pulsar: false
+          }
+        };
+        return mapa[situacao] || mapa.NAO_ENCONTRADA;
+      }
+
+      function renderizar(dados) {
+        const res = dados || {};
+        if (res.requerPin) {
+          if (res.pinIncorreto) {
+            try { localStorage.removeItem(PIN_STORAGE_KEY); } catch (e) {}
+            pinAtual = '';
+          }
+          renderizarTelaPin(res);
+          return;
+        }
+
+        aplicarHeader(res);
+        document.getElementById('val-acoes-box').classList.remove('hidden');
+        document.getElementById('box-limpar-pin').classList.toggle('hidden', !res.pinAtivo);
+
+        const st = configStatus(res.situacao);
         const container = document.getElementById('val-resultado');
 
         const bannerHtml =
@@ -298,17 +351,13 @@
             '<div class="p-4 space-y-3">' +
               blocoTurma +
               '<div class="grid grid-cols-2 gap-2.5 text-xs">' +
-                '<div class="p-3 rounded-xl bg-slate-50 border border-slate-200/80">' +
+                '<div class="p-3 rounded-xl bg-slate-50 border border-slate-200/80 col-span-2">' +
                   '<span class="block text-[10px] font-bold uppercase tracking-wider text-slate-500">Série / Ano</span>' +
                   '<p class="font-bold text-slate-900 mt-0.5">' + esc(est.serieAno || '—') + '</p>' +
                 '</div>' +
                 '<div class="p-3 rounded-xl bg-slate-50 border border-slate-200/80">' +
                   '<span class="block text-[10px] font-bold uppercase tracking-wider text-slate-500">Validade</span>' +
                   '<p class="font-mono-code font-bold text-slate-900 mt-0.5">' + esc(est.validadeBR || est.validadeMMAAAA || '—') + '</p>' +
-                '</div>' +
-                '<div class="p-3 rounded-xl bg-slate-50 border border-slate-200/80">' +
-                  '<span class="block text-[10px] font-bold uppercase tracking-wider text-slate-500">CPF (LGPD)</span>' +
-                  '<p class="font-mono-code font-semibold text-slate-800 mt-0.5">' + esc(est.cpfMascarado || 'Não informado') + '</p>' +
                 '</div>' +
                 '<div class="p-3 rounded-xl bg-slate-50 border border-slate-200/80">' +
                   '<span class="block text-[10px] font-bold uppercase tracking-wider text-slate-500">Nascimento</span>' +
@@ -320,6 +369,7 @@
       }
 
       function mostrarErro(titulo, detalhe) {
+        document.getElementById('val-acoes-box').classList.remove('hidden');
         document.getElementById('val-resultado').innerHTML =
           '<div class="bg-white rounded-2xl border border-rose-200 shadow-sm p-6 text-center space-y-2">' +
             '<p class="font-display text-sm font-extrabold text-rose-700">' + esc(titulo) + '</p>' +
@@ -330,12 +380,11 @@
       async function consultar(token, origem, botaoId, textoOriginal) {
         const tk = String(token || '').trim();
         if (!API_APPS_SCRIPT_URL || API_APPS_SCRIPT_URL.indexOf('http') !== 0) {
-          mostrarErro('Portal ainda não vinculado', 'Edite o arquivo index.html e cole a URL /exec do Google Apps Script na variável API_APPS_SCRIPT_URL.');
+          mostrarErro('Portal ainda não vinculado', 'Edite o arquivo index.html e cole a URL /exec do Google Apps Script.');
           return;
         }
-        if (!tk) {
-          renderizar({ encontrada: false, situacao: 'NAO_ENCONTRADA', mensagem: 'Aponte a câmera para o QR Code ou informe o código abaixo.' });
-          return;
+        if (!tk && !pinAtual) {
+          // Consulta mesmo sem token para verificar se precisa de PIN primeiro
         }
 
         tokenAtual = tk;
@@ -348,6 +397,7 @@
         try {
           const url = API_APPS_SCRIPT_URL +
             '?api=1&v=' + encodeURIComponent(tk) +
+            '&pin=' + encodeURIComponent(pinAtual) +
             '&origem=' + encodeURIComponent(origem || 'QR_PUBLICO');
 
           // credentials: 'omit' -> ZERO cookies Google -> imune ao bug de múltiplas contas no Android/iPhone!
@@ -380,17 +430,23 @@
         consultar(tokenAtual, 'QR_REVALIDACAO', 'btn-revalidar', '↻ Revalidar');
       }
 
+      function limparPinSalvo() {
+        try { localStorage.removeItem(PIN_STORAGE_KEY); } catch (e) {}
+        pinAtual = '';
+        consultar(tokenAtual, 'QR_PUBLICO');
+      }
+
       document.getElementById('form-consulta-manual').addEventListener('submit', function (e) {
         e.preventDefault();
         const tk = document.getElementById('input-token-manual').value.trim();
         if (tk) consultar(tk, 'CONSULTA_MANUAL', 'btn-buscar-manual', 'Verificar');
       });
 
-      // Consulta automática imediata ao abrir o QR Code
       consultar(tokenAtual, 'QR_PUBLICO');
 
       return {
-        revalidarAtual: revalidarAtual
+        revalidarAtual: revalidarAtual,
+        limparPinSalvo: limparPinSalvo
       };
     })();
   </script>
