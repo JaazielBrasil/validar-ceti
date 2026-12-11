@@ -4,6 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Validação de Carteirinha Estudantil — CETI Amargosa</title>
+  <meta name="theme-color" content="#1A235A">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="CETI Leitor">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/png" href="./icon-192.png">
+  <link rel="apple-touch-icon" href="./icon-192.png">
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -119,11 +126,23 @@
         </form>
       </details>
 
-      <div id="box-limpar-pin" class="hidden pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
-        <span class="text-emerald-700 font-semibold">🔓 PIN da equipe ativo neste aparelho</span>
-        <button type="button" onclick="ValidacaoExterna.limparPinSalvo()" class="text-rose-600 font-semibold hover:underline">
-          Bloquear / Sair
-        </button>
+      <div id="box-limpar-pin" class="hidden pt-2 border-t border-slate-100 space-y-2.5 text-[11px]">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <a href="./leitor.html"
+            class="px-3 py-1.5 rounded-xl bg-[#009A74] hover:bg-[#007a5c] text-white font-bold shadow-sm transition inline-flex items-center gap-1.5">
+            <span>📷 Abrir Leitor Contínuo (Catraca Digital)</span>
+          </a>
+          <button id="btn-instalar-pwa-val" type="button" onclick="ValidacaoExterna.instalarPwa()"
+            class="hidden px-3 py-1.5 rounded-xl bg-[#0084BD] hover:bg-[#006a99] text-white font-bold shadow-sm transition">
+            📲 Instalar App
+          </button>
+        </div>
+        <div class="flex items-center justify-between">
+          <span class="text-emerald-700 font-semibold">🔓 PIN da equipe ativo neste aparelho</span>
+          <button type="button" onclick="ValidacaoExterna.limparPinSalvo()" class="text-rose-600 font-semibold hover:underline">
+            Bloquear / Sair
+          </button>
+        </div>
       </div>
     </div>
 
@@ -136,12 +155,35 @@
   <script>
     const API_APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbz1fRcliZqUsFiV-aNZI_oXGKOOjAEG3E2hjzxf58-7g7r--x0LpAQsjMmtE0kLaU0Ggw/exec';
 
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      });
+    }
+
     const ValidacaoExterna = (function () {
       const PIN_STORAGE_KEY = 'CETI_VALIDACAO_PIN_EQUIPE';
       const params = new URLSearchParams(window.location.search);
       let tokenAtual = (params.get('v') || params.get('token') || '').trim();
       let pinAtual = '';
+      let deferredPrompt = null;
       try { pinAtual = localStorage.getItem(PIN_STORAGE_KEY) || ''; } catch (e) {}
+
+      window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        deferredPrompt = e;
+        const btn = document.getElementById('btn-instalar-pwa-val');
+        if (btn) btn.classList.remove('hidden');
+      });
+
+      async function instalarPwa() {
+        if (!deferredPrompt) return;
+        deferredPrompt.prompt();
+        await deferredPrompt.userChoice;
+        deferredPrompt = null;
+        const btn = document.getElementById('btn-instalar-pwa-val');
+        if (btn) btn.classList.add('hidden');
+      }
 
       function esc(str) {
         return String(str === null || str === undefined ? '' : str)
@@ -446,7 +488,8 @@
 
       return {
         revalidarAtual: revalidarAtual,
-        limparPinSalvo: limparPinSalvo
+        limparPinSalvo: limparPinSalvo,
+        instalarPwa: instalarPwa
       };
     })();
   </script>
